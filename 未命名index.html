@@ -1,0 +1,433 @@
+
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>口字部大冒險 - 公開版</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background: #87CEEB;
+            font-family: 'Microsoft JhengHei', sans-serif;
+            touch-action: none;
+        }
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        canvas {
+            display: block;
+            box-shadow: 0 0 50px rgba(0,0,0,0.3);
+        }
+        #ui-overlay {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: white;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+            pointer-events: none;
+        }
+        #message-box {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0, 50, 100, 0.9);
+            padding: 30px 50px;
+            border-radius: 30px;
+            text-align: center;
+            display: none;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.3);
+            z-index: 100;
+            min-width: 300px;
+            color: white;
+        }
+        .correct, .wrong { color: white !important; font-weight: bold; }
+        
+        @keyframes star-pop {
+            0% { transform: scale(0) rotate(0deg); opacity: 0; }
+            50% { transform: scale(1.6) rotate(180deg); opacity: 1; }
+            100% { transform: scale(1.2) rotate(360deg); opacity: 1; }
+        }
+        .star-animation {
+            font-size: 100px;
+            display: inline-block;
+            animation: star-pop 0.8s ease-out forwards;
+            filter: drop-shadow(0 0 15px #FFD700);
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="gameCanvas"></canvas>
+    
+    <div id="ui-overlay">
+        <div class="text-3xl font-bold">獲得星星: <span id="stars"></span></div>
+        <div class="text-lg mt-2 font-semibold">尋找「口」字旁的字！（目標：8 粒）</div>
+    </div>
+
+    <div id="message-box">
+        <div id="star-display" class="mb-4"></div>
+        <h2 id="msg-title" class="text-5xl mb-4"></h2>
+        <p id="msg-content" class="text-2xl"></p>
+    </div>
+
+    <div id="start-screen" class="absolute inset-0 bg-blue-600 bg-opacity-95 flex flex-col items-center justify-center text-white z-50 p-6 text-center">
+        <h1 class="text-6xl md:text-8xl font-black mb-8 drop-shadow-2xl">口字部大冒險</h1>
+        <p class="text-xl md:text-2xl mb-12 max-w-xl leading-relaxed">
+            這是一個認讀遊戲！<br>
+            控制大嘴巴避開障礙物，<br>
+            <span class="text-yellow-300 font-bold">「吃掉」</span> 帶有「口」字旁的漢字，<br>
+            收集 <span class="text-yellow-300 font-bold text-4xl">8</span> 粒星星抵達城堡吧！
+        </p>
+        <button onclick="startGame()" class="bg-yellow-400 hover:bg-yellow-300 text-blue-900 font-bold py-5 px-16 rounded-full text-4xl transition-all transform hover:scale-110 shadow-2xl active:scale-95">
+            開始遊戲
+        </button>
+        <div class="mt-12 flex flex-wrap justify-center gap-8 opacity-80">
+            <div class="text-lg">⬅️ ➡️ 方向鍵移動</div>
+            <div class="text-lg">👆 左右滑動螢幕</div>
+        </div>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const starsEl = document.getElementById('stars');
+    const messageBox = document.getElementById('message-box');
+    const msgTitle = document.getElementById('msg-title');
+    const msgContent = document.getElementById('msg-content');
+    const starDisplay = document.getElementById('star-display');
+    const startScreen = document.getElementById('start-screen');
+
+    let audioCtx;
+    
+    function initAudio() {
+        if (!audioCtx) {
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+    }
+
+    function playStarSound() {
+        if (!audioCtx) return;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(523.25, audioCtx.currentTime); 
+        osc.frequency.exponentialRampToValueAtTime(1046.50, audioCtx.currentTime + 0.1); 
+        osc.frequency.exponentialRampToValueAtTime(1567.98, audioCtx.currentTime + 0.3); 
+        gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.3);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.3);
+    }
+
+    function playWrongSound() {
+        if (!audioCtx) return;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(220, audioCtx.currentTime);
+        osc.frequency.linearRampToValueAtTime(110, audioCtx.currentTime + 0.4);
+        gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+        gain.gain.linearRampToValueAtTime(0.01, audioCtx.currentTime + 0.4);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.4);
+    }
+
+    let gameState = 'START';
+    let score = 0;
+    const TARGET_SCORE = 8; 
+    let targetLane = 1; 
+    let currentX = 0;   
+    let gameSpeed = 0.025; 
+    let objects = [];
+
+    let lastSpawnTime = 0;
+    let lastWrongSpawnTime = 0; 
+
+    let castleZoom = 1;
+    let castleYOffset = 0;
+
+    const LANE_X_POS = [-210, -70, 70, 210];
+    const CORRECT_WORDS = ["吃", "唱", "吹", "吐", "口", "哭", "喝", "叫", "喊", "吻", "聽", "吱", "喳", "味"];
+    const WRONG_WORDS = ["人", "木", "水", "火", "山", "大", "天", "王", "中", "子", "月", "日", "手", "心"];
+    const OBSTACLES = ["🪨", "👾", "🥀", "🔥"]; 
+
+    function resize() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    window.addEventListener('keydown', (e) => {
+        if (gameState !== 'PLAYING') return;
+        if (e.key === 'ArrowLeft') targetLane = Math.max(0, targetLane - 1);
+        if (e.key === 'ArrowRight') targetLane = Math.min(3, targetLane + 1);
+    });
+
+    let touchStartX = 0;
+    window.addEventListener('touchstart', e => { touchStartX = e.touches[0].clientX; }, {passive: true});
+    window.addEventListener('touchend', e => {
+        const diff = e.changedTouches[0].clientX - touchStartX;
+        if (Math.abs(diff) > 30) {
+            if (diff < 0) targetLane = Math.max(0, targetLane - 1);
+            else targetLane = Math.min(3, targetLane + 1);
+        }
+    }, {passive: true});
+
+    function updateStarsUI() {
+        starsEl.innerHTML = "⭐".repeat(score);
+    }
+
+    function startGame() {
+        initAudio();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        startScreen.style.display = 'none';
+        gameState = 'PLAYING';
+        score = 0;
+        targetLane = 1;
+        currentX = LANE_X_POS[targetLane];
+        castleZoom = 1;
+        castleYOffset = 0;
+        lastSpawnTime = Date.now();
+        lastWrongSpawnTime = Date.now();
+        updateStarsUI();
+        objects = [];
+        requestAnimationFrame(gameLoop);
+    }
+
+    function isLaneOccupied(lane) {
+        return objects.some(obj => obj.lane === lane && obj.z > 1600);
+    }
+
+    function spawnObject(forceWrong = false) {
+        let availableLanes = [0, 1, 2, 3].filter(l => !isLaneOccupied(l));
+        if (availableLanes.length === 0) return;
+
+        const lane = availableLanes[Math.floor(Math.random() * availableLanes.length)];
+        let obj = { lane: lane, z: 2000 };
+
+        if (forceWrong) {
+            if (Math.random() < 0.6) {
+                obj.type = 'WORD_WRONG';
+                obj.content = WRONG_WORDS[Math.floor(Math.random() * WRONG_WORDS.length)];
+            } else {
+                obj.type = 'OBSTACLE';
+                obj.content = OBSTACLES[Math.floor(Math.random() * OBSTACLES.length)];
+            }
+        } else {
+            obj.type = 'WORD_CORRECT';
+            obj.content = CORRECT_WORDS[Math.floor(Math.random() * CORRECT_WORDS.length)];
+        }
+        objects.push(obj);
+    }
+
+    function handleCollision(obj) {
+        if (obj.type === 'WORD_CORRECT') {
+            score++;
+            updateStarsUI();
+            if (score >= TARGET_SCORE) {
+                gameState = 'PRE_WIN';
+                playStarSound();
+                setTimeout(winGame, 1500); 
+            } else {
+                showMessage("答對了！", `吃掉「${obj.content}」字，獲得星星！`, 1500, true);
+            }
+        } else if (obj.type === 'WORD_WRONG') {
+            showMessage("哎呀！", `「${obj.content}」沒有口字旁喔！`, 1500, false);
+        } else {
+            showMessage("撞到了！", "小心障礙物！原地休息一下。", 1500, false);
+        }
+    }
+
+    function showMessage(title, content, duration, isCorrect = false) {
+        gameState = 'PAUSED';
+        if (isCorrect) playStarSound(); else playWrongSound();
+        
+        msgTitle.innerText = title;
+        msgTitle.className = "text-5xl mb-4 " + (isCorrect ? "correct" : "wrong");
+        msgContent.innerText = content;
+        starDisplay.innerHTML = isCorrect ? '<span class="star-animation">⭐</span>' : '';
+        messageBox.style.display = 'block';
+        
+        setTimeout(() => {
+            messageBox.style.display = 'none';
+            if (gameState === 'PAUSED') gameState = 'PLAYING';
+        }, duration);
+    }
+
+    function winGame() {
+        gameState = 'WIN';
+        playStarSound();
+        msgTitle.innerText = "成功抵達城堡！";
+        msgTitle.className = "text-5xl mb-4 correct";
+        msgContent.innerHTML = `收集了 8 粒星星！你太出色了！<br><button onclick="location.reload()" class="mt-8 bg-blue-600 text-white px-10 py-3 rounded-full text-3xl font-bold shadow-lg">再玩一次</button>`;
+        starDisplay.innerHTML = '<span class="text-8xl">🏰✨⭐</span>';
+        messageBox.style.display = 'block';
+    }
+
+    function update() {
+        if (gameState === 'START') return;
+
+        if (gameState === 'PRE_WIN' || gameState === 'WIN') {
+            castleZoom += (6 - castleZoom) * 0.02; 
+            castleYOffset += (canvas.height / 4 - castleYOffset) * 0.02; 
+            return; 
+        }
+
+        if (gameState !== 'PLAYING') return;
+
+        const now = Date.now();
+        const targetX = LANE_X_POS[targetLane];
+        currentX += (targetX - currentX) * 0.15;
+
+        if (now - lastWrongSpawnTime > 3000) {
+            spawnObject(true);
+            lastWrongSpawnTime = now;
+        }
+
+        if (now - lastSpawnTime > 2000) {
+            if (Math.random() < 0.7) {
+                spawnObject(false);
+            }
+            lastSpawnTime = now;
+        }
+
+        for (let i = objects.length - 1; i >= 0; i--) {
+            let obj = objects[i];
+            obj.z -= gameSpeed * 400;
+
+            if (obj.z < 180 && obj.z > 80) {
+                if (obj.lane === targetLane) {
+                    handleCollision(obj);
+                    objects.splice(i, 1);
+                    continue;
+                }
+            }
+            if (obj.z < 0) objects.splice(i, 1);
+        }
+    }
+
+    function draw() {
+        ctx.fillStyle = '#87CEEB';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        const horizon = canvas.height * 0.45;
+
+        ctx.save();
+        ctx.translate(canvas.width / 2, horizon - 50 + castleYOffset);
+        ctx.scale(castleZoom, castleZoom);
+        ctx.font = `140px Arial`;
+        ctx.textAlign = "center";
+        ctx.fillText("🏰", 0, 0);
+        ctx.restore();
+
+        if (castleZoom < 4) {
+            ctx.fillStyle = '#7cfc00';
+            ctx.fillRect(0, horizon, canvas.width, canvas.height - horizon);
+            
+            ctx.fillStyle = '#444';
+            ctx.beginPath();
+            ctx.moveTo(canvas.width / 2 - 100, horizon);
+            ctx.lineTo(canvas.width / 2 + 100, horizon);
+            ctx.lineTo(canvas.width, canvas.height);
+            ctx.lineTo(0, canvas.height);
+            ctx.fill();
+
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
+            ctx.setLineDash([15, 15]);
+            for(let i = 1; i < 4; i++) {
+                const startX = canvas.width / 2 - 100 + (200 * (i / 4));
+                const endX = canvas.width * (i / 4);
+                ctx.beginPath();
+                ctx.moveTo(startX, horizon);
+                ctx.lineTo(endX, canvas.height);
+                ctx.stroke();
+            }
+
+            objects.forEach(obj => {
+                const scale = 250 / (obj.z + 1);
+                const laneX = LANE_X_POS[obj.lane];
+                const perspectiveFactor = (1 - obj.z / 2000);
+                const x = canvas.width / 2 + (laneX * (canvas.width / 400)) * perspectiveFactor;
+                const y = horizon + (canvas.height - horizon) * perspectiveFactor;
+                const drawSize = 100 * scale + 30;
+                
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                
+                if (obj.type === 'OBSTACLE') {
+                    ctx.font = `${drawSize * 1.4}px Arial`;
+                    ctx.fillText(obj.content, x, y);
+                } else {
+                    ctx.fillStyle = '#FFFFFF'; 
+                    ctx.font = `bold ${drawSize}px "Microsoft JhengHei"`;
+                    ctx.strokeStyle = '#000';
+                    ctx.lineWidth = 3;
+                    ctx.strokeText(obj.content, x, y);
+                    ctx.fillText(obj.content, x, y);
+                }
+            });
+
+            if (gameState === 'PLAYING' || gameState === 'PAUSED' || gameState === 'PRE_WIN') {
+                drawPlayer();
+            }
+        }
+    }
+
+    function drawPlayer() {
+        const laneX = currentX;
+        const pX = canvas.width / 2 + (laneX * (canvas.width / 400)) * 0.85;
+        const pY = canvas.height - 160;
+
+        ctx.save();
+        ctx.translate(pX, pY);
+        
+        ctx.fillStyle = '#ff4d4d';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 90, 60, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#990000';
+        ctx.lineWidth = 4;
+        ctx.stroke();
+
+        ctx.fillStyle = '#4a0000';
+        ctx.beginPath();
+        ctx.ellipse(0, 5, 70, 35, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#ff8080';
+        ctx.beginPath();
+        ctx.ellipse(0, 20, 35, 15, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = 'white';
+        ctx.fillRect(-35, -28, 18, 12);
+        ctx.fillRect(17, -28, 18, 12);
+        ctx.fillRect(-20, 22, 16, 10);
+        ctx.fillRect(4, 22, 16, 10);
+
+        ctx.restore();
+    }
+
+    function gameLoop() {
+        update();
+        draw();
+        requestAnimationFrame(gameLoop);
+    }
+</script>
+</body>
+</html>
